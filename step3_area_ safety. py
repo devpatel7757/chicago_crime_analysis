@@ -1,0 +1,196 @@
+import pandas as pd
+import matplotlib.pyplot as plt
+import matplotlib.patches as mpatches
+import seaborn as sns
+import os
+import warnings
+warnings.filterwarnings("ignore")
+ 
+FILE_PATH  = "/Users/devarshi/Desktop/PROJECTS/Crimes_-_2001_to_Present_20260421-2.csv"
+OUTPUT_DIR = "/Users/devarshi/Desktop/PROJECTS/step3_outputs"
+os.makedirs(OUTPUT_DIR, exist_ok=True)
+ 
+sns.set_theme(style="whitegrid", palette="muted", font_scale=1.1)
+ 
+print("Loading data...")
+df = pd.read_csv(FILE_PATH, low_memory=False)
+df.columns = df.columns.str.strip().str.lower().str.replace(" ", "_")
+df["date"] = pd.to_datetime(df["date"], errors="coerce")
+df["year"] = df["date"].dt.year
+print(f"Done. {len(df):,} rows loaded.")
+ 
+ 
+# ── BUILD SAFETY SCORE PER COMMUNITY AREA ───────────────────
+print("Building safety scores...")
+area = df[df["community_area"] > 0].groupby("community_area").agg(
+    total_crimes  = ("arrest", "count"),
+    total_arrests = ("arrest", "sum"),
+    domestic_crimes = ("domestic", "sum")
+).reset_index()
+ 
+area["arrest_rate"]   = (area["total_arrests"]   / area["total_crimes"] * 100).round(1)
+area["domestic_rate"] = (area["domestic_crimes"] / area["total_crimes"] * 100).round(1)
+ 
+# Normalize crime count (0-100, lower = safer)
+min_c = area["total_crimes"].min()
+max_c = area["total_crimes"].max()
+area["crime_score"] = ((area["total_crimes"] - min_c) / (max_c - min_c) * 100).round(1)
+ 
+# Safety score = inverse of crime score + bonus for high arrest rate
+area["safety_score"] = (100 - area["crime_score"] + area["arrest_rate"] * 0.3).round(1)
+area["safety_score"] = ((area["safety_score"] - area["safety_score"].min()) /
+                         (area["safety_score"].max() - area["safety_score"].min()) * 100).round(1)
+ 
+# Tier labels
+def assign_tier(score):
+    if score >= 70: return "High Safety"
+    elif score >= 40: return "Medium Safety"
+    else: return "Low Safety"
+ 
+area["tier"] = area["safety_score"].apply(assign_tier)
+area = area.sort_values("safety_score", ascending=False).reset_index(drop=True)
+area["rank"] = area.index + 1
+ 
+tier_colors = {"High Safety": "#2ecc71", "Medium Safety": "#e67e22", "Low Safety": "#e74c3c"}
+ 
+ 
+# ── PLOT 1: Safety score - all 77 areas ─────────────────────
+print("Plot 1: Safety score all areas...")
+fig, ax = plt.subplots(figsize=(18, 8))
+colors = [tier_colors[t] for t in area["tier"]]
+ax.bar(area["community_area"].astype(int).astype(str),
+       area["safety_score"], color=colors, edgecolor="white", width=0.8)
+ax.set_title("Safety Score by Community Area (All 77 Areas)", fontsize=14, fontweight="bold")
+ax.set_xlabel("Community Area Number")
+ax.set_ylabel("Safety Score (0-100, higher = safer)")
+ax.set_xticklabels(area["community_area"].astype(int).astype(str), rotation=90, fontsize=7)
+patches = [mpatches.Patch(color=v, label=k) for k, v in tier_colors.items()]
+ax.legend(handles=patches, loc="upper right")
+plt.tight_layout()
+plt.savefig(os.path.join(OUTPUT_DIR, "01_safety_score_all_areas.png"), dpi=150, bbox_inches="tight")
+plt.close()
+print("   Saved: 01_safety_score_all_areas.png")
+ 
+ 
+# ── PLOT 2: Top 15 safest areas ─────────────────────────────
+print("Plot 2: Top 15 safest areas...")
+top15 = area.head(15)
+fig, ax = plt.subplots(figsize=(12, 7))
+bars = ax.barh(top15["community_area"].astype(int).astype(str)[::-1],
+               top15["safety_score"][::-1], color="#2ecc71", edgecolor="white")
+for bar, val in zip(bars, top15["safety_score"][::-1]):
+    ax.text(bar.get_width() + 0.5, bar.get_y() + bar.get_height()/2,
+            f"{val:.0f}", va="center", fontsize=9)
+ax.set_title("Top 15 Safest Community Areas", fontsize=14, fontweight="bold")
+ax.set_xlabel("Safety Score")
+ax.set_ylabel("Community Area")
+plt.tight_layout()
+plt.savefig(os.path.join(OUTPUT_DIR, "02_top15_safest_areas.png"), dpi=150, bbox_inches="tight")
+plt.close()
+print("   Saved: 02_top15_safest_areas.png")
+ 
+ 
+# ── PLOT 3: Top 15 most dangerous areas ─────────────────────
+print("Plot 3: Top 15 most dangerous areas...")
+bot15 = area.tail(15)
+fig, ax = plt.subplots(figsize=(12, 7))
+bars = ax.barh(bot15["community_area"].astype(int).astype(str),
+               bot15["safety_score"], color="#e74c3c", edgecolor="white")
+for bar, val in zip(bars, bot15["safety_score"]):
+    ax.text(bar.get_width() + 0.5, bar.get_y() + bar.get_height()/2,
+            f"{val:.0f}", va="center", fontsize=9)
+ax.set_title("Top 15 Most Dangerous Community Areas", fontsize=14, fontweight="bold")
+ax.set_xlabel("Safety Score (lower = more dangerous)")
+ax.set_ylabel("Community Area")
+plt.tight_layout()
+plt.savefig(os.path.join(OUTPUT_DIR, "03_top15_dangerous_areas.png"), dpi=150, bbox_inches="tight")
+plt.close()
+print("   Saved: 03_top15_dangerous_areas.png")
+ 
+ 
+# ── PLOT 4: Tier distribution pie chart ─────────────────────
+print("Plot 4: Tier distribution...")
+tier_counts = area["tier"].value_counts()
+fig, ax = plt.subplots(figsize=(8, 6))
+wedges, texts, autotexts = ax.pie(
+    tier_counts.values,
+    labels=tier_counts.index,
+    autopct="%1.1f%%",
+    colors=[tier_colors[t] for t in tier_counts.index],
+    startangle=90,
+    wedgeprops={"edgecolor": "white", "linewidth": 2}
+)
+for text in autotexts:
+    text.set_fontsize(11)
+    text.set_fontweight("bold")
+ax.set_title("Community Areas by Safety Tier", fontsize=14, fontweight="bold")
+plt.tight_layout()
+plt.savefig(os.path.join(OUTPUT_DIR, "04_tier_distribution.png"), dpi=150, bbox_inches="tight")
+plt.close()
+print("   Saved: 04_tier_distribution.png")
+ 
+ 
+# ── PLOT 5: Crime count vs arrest rate scatter ───────────────
+print("Plot 5: Crime count vs arrest rate scatter...")
+fig, ax = plt.subplots(figsize=(12, 7))
+for tier, grp in area.groupby("tier"):
+    ax.scatter(grp["total_crimes"], grp["arrest_rate"],
+               label=tier, color=tier_colors[tier],
+               s=80, alpha=0.8, edgecolors="white", linewidth=0.5)
+    for _, row in grp.iterrows():
+        ax.annotate(str(int(row["community_area"])),
+                    (row["total_crimes"], row["arrest_rate"]),
+                    fontsize=7, ha="center", va="bottom", color="#555")
+ax.set_title("Crime Volume vs Arrest Rate by Community Area", fontsize=14, fontweight="bold")
+ax.set_xlabel("Total Crimes (All Years)")
+ax.set_ylabel("Arrest Rate (%)")
+ax.xaxis.set_major_formatter(plt.FuncFormatter(lambda x, _: f"{int(x/1000)}K"))
+ax.legend()
+plt.tight_layout()
+plt.savefig(os.path.join(OUTPUT_DIR, "05_crime_vs_arrest_scatter.png"), dpi=150, bbox_inches="tight")
+plt.close()
+print("   Saved: 05_crime_vs_arrest_scatter.png")
+ 
+ 
+# ── PLOT 6: Domestic crime rate by tier ─────────────────────
+print("Plot 6: Domestic crime by tier...")
+fig, ax = plt.subplots(figsize=(10, 5))
+sns.boxplot(data=area, x="tier", y="domestic_rate",
+            order=["High Safety","Medium Safety","Low Safety"],
+            palette=["#2ecc71","#e67e22","#e74c3c"], ax=ax)
+ax.set_title("Domestic Crime Rate by Safety Tier", fontsize=14, fontweight="bold")
+ax.set_xlabel("Safety Tier")
+ax.set_ylabel("Domestic Crime Rate (%)")
+plt.tight_layout()
+plt.savefig(os.path.join(OUTPUT_DIR, "06_domestic_by_tier.png"), dpi=150, bbox_inches="tight")
+plt.close()
+print("   Saved: 06_domestic_by_tier.png")
+ 
+ 
+# ── SAVE RANKED TABLE TO CSV ─────────────────────────────────
+print("Saving ranked table to CSV...")
+area[["rank","community_area","total_crimes","arrest_rate",
+      "domestic_rate","safety_score","tier"]].to_csv(
+    os.path.join(OUTPUT_DIR, "community_area_safety_scores.csv"), index=False)
+print("   Saved: community_area_safety_scores.csv")
+ 
+ 
+# ── PRINT SUMMARY ────────────────────────────────────────────
+print("\n" + "="*55)
+print("STEP 3 SUMMARY — AREA SAFETY SEGMENTATION")
+print("="*55)
+print(f"  Total community areas analysed : {len(area)}")
+print(f"  High Safety areas              : {(area['tier']=='High Safety').sum()}")
+print(f"  Medium Safety areas            : {(area['tier']=='Medium Safety').sum()}")
+print(f"  Low Safety areas               : {(area['tier']=='Low Safety').sum()}")
+print(f"\n  TOP 5 SAFEST AREAS:")
+for _, row in area.head(5).iterrows():
+    print(f"    Area {int(row['community_area']):>3}  |  Score: {row['safety_score']:.0f}  |  {row['tier']}")
+print(f"\n  TOP 5 MOST DANGEROUS AREAS:")
+for _, row in area.tail(5).iterrows():
+    print(f"    Area {int(row['community_area']):>3}  |  Score: {row['safety_score']:.0f}  |  {row['tier']}")
+print("\n" + "="*55)
+print("ALL OUTPUTS SAVED TO:")
+print(f"  {OUTPUT_DIR}")
+print("="*55)
+print("\nStep 3 COMPLETE.!")
